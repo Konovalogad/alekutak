@@ -1,7 +1,10 @@
 'use strict';
-/* ALEKUTAK — голосовая связь для игр. WebRTC «каждый с каждым», сигналинг через PeerJS. */
+/* Famely Call — видеозвонки по ссылке. WebRTC «каждый с каждым», сигналинг через PeerJS. */
 
-const PREFIX = 'alekutak-v4-';
+const PREFIX = 'alekutak-v4-'; // внутреннее имя в сети не меняем: старые версии должны соединяться с новой
+const LINK_BASE = 'https://konovalogad.github.io/alekutak/';
+const inviteLink = (code) => LINK_BASE + '#' + code;
+const codeFrom = (text) => { const m = String(text).trim().toUpperCase().match(/(?:^|#)([A-Z0-9]{6})$/); return m ? m[1] : ''; };
 const MAX_PLAYERS = 4;
 const COLORS = ['#ffc531', '#ff5c8a', '#38d6ff', '#7cff6b'];
 const CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
@@ -29,9 +32,9 @@ const I = {
   spkoff: '<svg viewBox="0 0 24 24"><path d="M4 9v6h4l5 4V5L8 9zM16 9l5 6M21 9l-5 6"/></svg>'
 };
 let markN = 0;
-const MARK_SHAPE = '<path class="lg-l" d="M19.5 5h9L14 43H4z"/><path class="lg-r" d="M19.5 5h9L44 43H34z"/>' +
-  '<rect class="lg-b" x="17.6" y="36.5" width="2.8" height="6.5" rx="1.2"/><rect class="lg-b" x="22.6" y="28" width="2.8" height="15" rx="1.2"/><rect class="lg-b" x="27.6" y="33.5" width="2.8" height="9.5" rx="1.2"/>';
-function markSvg() { // буква A из платины, вместо перекладины — столбики звука
+const MARK_SHAPE = '<path class="lg-l" d="M24 4L3 21.6V27h5v17h32V27h5v-5.4zM24 10.6L35.5 20.3V39.5h-23V20.3z" fill-rule="evenodd"/>' +
+  '<rect class="lg-b" x="17" y="28" width="3" height="7" rx="1.3"/><rect class="lg-b" x="22.5" y="20" width="3" height="15" rx="1.3"/><rect class="lg-b" x="28" y="25" width="3" height="10" rx="1.3"/>';
+function markSvg() { // дом из платины, внутри столбики звука
   const g = 'mg' + (++markN);
   return '<svg viewBox="0 0 48 48"><defs><linearGradient id="' + g + '" gradientUnits="userSpaceOnUse" x1="8" y1="4" x2="40" y2="44">' +
     '<stop offset="0" stop-color="#ffffff"/><stop offset=".3" stop-color="#cfd4db"/><stop offset=".5" stop-color="#8a919b"/><stop offset=".62" stop-color="#eef0f3"/><stop offset="1" stop-color="#9aa1ab"/></linearGradient></defs>' +
@@ -50,6 +53,7 @@ let tickTimer = null, statTimer = null, clockTimer = null, joinTimer = null, sta
 let overlayOn = false, unread = 0, wakeLock = null;
 const holdPtt = () => !api && cfg.mode === 'ptt' && micOn && !deaf; // в браузере рация — это удержание кнопки микрофона
 let slots = [];
+let guestCode = '', waiting = false; // пришли по ссылке; ждём хозяина звонка
 const peers = new Map(); // id -> { id, name, conn, call, slot, gain, analyser, src, stream, vol, muted, state }
 const cfg = {
   mode: store.get('mode', 'voice'),
@@ -67,7 +71,7 @@ function toast(text) {
   $('toasts').appendChild(t); setTimeout(() => t.remove(), 3500);
 }
 function lobbyMsg(text, info) { $('lobbyMsg').textContent = text || ''; $('lobbyMsg').classList.toggle('info', !!info); }
-function busy(b) { $('btnCreate').disabled = b; $('btnJoin').disabled = b; }
+function busy(b) { $('btnCreate').disabled = b; $('btnJoin').disabled = b; $('btnGuest').disabled = b; }
 function genCode() {
   let s = ''; for (const x of crypto.getRandomValues(new Uint8Array(6))) s += CODE_ABC[x % CODE_ABC.length];
   return s;
@@ -276,18 +280,41 @@ function paintControls() {
   if (me) for (const el of [me.el, me.row]) { if (el) { el.classList.toggle('micoff', !micLive); el.classList.toggle('deaf', deaf); } }
 }
 
-/* ---------------- слоты игроков ---------------- */
+/* ---------------- приглашение по ссылке ---------------- */
+async function copyLink(quiet) {
+  try { await navigator.clipboard.writeText(inviteLink(roomCode)); toast('Ссылка скопирована. Отправь её тому, кого зовёшь'); return true; }
+  catch (e) { if (!quiet) prompt('Скопируй ссылку', inviteLink(roomCode)); return false; }
+}
+function buildInvite() {
+  const el = document.createElement('div'); el.className = 'invite'; el.id = 'invite';
+  const url = inviteLink(roomCode), text = 'Заходи на видеозвонок, откроется прямо в браузере';
+  el.innerHTML = '<h2>Отправь эту ссылку</h2><p>Человек откроет её в браузере и сразу попадёт к тебе. Ничего устанавливать не нужно. Не закрывай это окно, пока ждёшь.</p>' +
+    '<div class="inv-url"></div><div class="inv-btns"><button type="button" class="btn solid" data-a="copy">Скопировать ссылку</button>' +
+    '<button type="button" class="btn" data-a="tg">Telegram</button><button type="button" class="btn" data-a="wa">WhatsApp</button></div>';
+  el.querySelector('.inv-url').textContent = url;
+  el.onclick = (e) => {
+    const a = e.target.dataset && e.target.dataset.a; if (!a) return;
+    if (a === 'copy') copyLink();
+    else if (a === 'tg') window.open('https://t.me/share/url?url=' + encodeURIComponent(url) + '&text=' + encodeURIComponent(text), '_blank');
+    else if (a === 'wa') window.open('https://wa.me/?text=' + encodeURIComponent(text + ': ' + url), '_blank');
+  };
+  $('grid').appendChild(el);
+}
+function layout() { $('grid').dataset.n = slots.filter((s) => s.owner).length; }
+
+/* ---------------- места участников ---------------- */
 function buildSlots() {
   $('grid').innerHTML = '';
+  buildInvite();
   slots = COLORS.map((c, i) => {
     const el = document.createElement('div'); el.className = 'slot empty novideo'; el.style.setProperty('--c', c);
     el.innerHTML =
       '<video autoplay playsinline muted></video><div class="ava"></div>' +
-      '<div class="wait"><strong>Слот свободен</strong>Код комнаты <b></b></div>' +
+      '<div class="wait"><strong>Место свободно</strong>Код комнаты <b></b></div>' +
       '<div class="hud"><span class="num">' + (i + 1) + '</span><span class="nm"></span><span class="you"></span>' +
       '<span class="eq"><i></i><i></i><i></i><i></i></span><span class="st m">' + I.micoff + '</span><span class="st d">' + I.earoff + '</span></div>' +
       '<div class="ping"></div>' +
-      '<div class="vol" hidden><button title="Заглушить игрока"></button><input type="range" min="0" max="200" step="1"><span class="val"></span></div>';
+      '<div class="vol" hidden><button title="Заглушить участника"></button><input type="range" min="0" max="200" step="1"><span class="val"></span></div>';
     $('grid').appendChild(el);
     const q = (s) => el.querySelector(s);
     q('.wait b').textContent = roomCode;
@@ -305,6 +332,7 @@ function claimSlot(owner, name, peerObj) {
   s.nm.textContent = name; s.ava.textContent = name.trim().charAt(0).toUpperCase() || '?';
   s.you.textContent = owner === 'me' ? 'это ты' : '';
   s.vol.hidden = !peerObj; s.ping.textContent = ''; s.ping.className = 'ping';
+  layout();
   renderOverlayRows();
   return s;
 }
@@ -312,6 +340,7 @@ function freeSlot(s) {
   s.owner = null; s.peer = null; s.video.srcObject = null;
   s.el.className = 'slot empty novideo'; s.el.style.setProperty('--on', 0);
   s.vol.hidden = true; s.ping.textContent = '';
+  layout();
   renderOverlayRows();
 }
 function applyVolume(p) {
@@ -331,7 +360,7 @@ function ensurePeer(id, name) {
     if (name && p.name !== name) { p.name = name; p.slot.nm.textContent = name; p.slot.ava.textContent = name.charAt(0).toUpperCase(); renderOverlayRows(); }
     return p;
   }
-  name = name || 'Игрок';
+  name = name || 'Участник';
   const vol = Math.min(200, Math.max(0, parseInt(store.get('vol:' + name, '100'), 10) || 0));
   p = { id, name, conn: null, call: null, vol, muted: false, state: { mic: true, video: false, deaf: false }, gain: null, analyser: null, src: null, stream: null };
   p.slot = claimSlot(id, name, p);
@@ -350,7 +379,8 @@ function removePeer(id, silent) {
   freeSlot(p.slot);
   if (!silent) {
     sysMsg(p.name + ' вышел'); toast(p.name + ' вышел'); cue('leave');
-    if (!isHost && id === PREFIX + roomCode) toast('Хозяин комнаты вышел. Вы на связи, но новые игроки по этому коду не войдут');
+    if (guestCode && !peers.size) { cleanup(); lobbyMsg('Звонок закончился. Чтобы вернуться, нажми «Войти в звонок»', true); return; }
+    if (!isHost && id === PREFIX + roomCode) toast('Хозяин комнаты вышел. Вы на связи, но новые участники по этой ссылке не войдут');
   }
 }
 function attachRemoteStream(p, stream) {
@@ -399,7 +429,7 @@ function wireConn(conn, onOpen) {
   conn.on('error', () => {});
 }
 function onIncomingConn(conn) {
-  const name = String((conn.metadata && conn.metadata.name) || 'Игрок').slice(0, 20);
+  const name = String((conn.metadata && conn.metadata.name) || 'Участник').slice(0, 20);
   if (peers.size >= MAX_PLAYERS - 1 && !peers.has(conn.peer)) {
     conn.on('open', () => { conn.send({ type: 'full' }); setTimeout(() => conn.close(), 500); });
     return;
@@ -461,7 +491,7 @@ async function prepareMedia() {
 }
 function readNick() {
   const n = $('nick').value.trim().slice(0, 20);
-  if (!n) { lobbyMsg('Сначала введи ник'); $('nick').focus(); return null; }
+  if (!n) { lobbyMsg('Сначала напиши своё имя'); $('nick').focus(); return null; }
   store.set('nick', n); return n;
 }
 
@@ -469,7 +499,7 @@ async function createRoom(attempt) {
   attempt = attempt || 0;
   if (!attempt) {
     myName = readNick(); if (!myName) return;
-    busy(true); lobbyMsg('Создаём комнату', true);
+    busy(true); lobbyMsg('Открываем звонок', true);
     await prepareMedia();
     roomCode = myRoomCode();
   }
@@ -489,18 +519,29 @@ async function createRoom(attempt) {
 }
 async function joinRoom() {
   myName = readNick(); if (!myName) return;
-  const code = $('code').value.trim().toUpperCase();
-  if (code.length !== 6) { lobbyMsg('В коде комнаты шесть символов'); return; }
+  const code = guestCode || codeFrom($('code').value);
+  if (!code) { lobbyMsg('Вставь ссылку целиком или код из шести символов'); return; }
   busy(true); lobbyMsg('Подключаемся', true);
+  waiting = !!guestCode; $('btnGuestStop').hidden = !waiting;
   await prepareMedia();
+  if (guestCode && !waiting) return cleanup(); // успели отменить
   isHost = false; roomCode = code;
   const hostId = PREFIX + code;
   AlekutakSignal.setRoom(code);
   peer = new Peer(PREFIX + 'u-' + genCode() + genCode() + genCode(), peerOptions());
   peer.on('error', peerError);
   attachPeerEvents();
-  joinTimer = setTimeout(() => { if (!inRoom) failJoin('Не получилось подключиться. Проверь код и интернет'); }, 15000);
-  peer.once('open', () => {
+  const late = () => { if (!inRoom) failJoin('Не получилось соединиться. Нажми ещё раз, а если не поможет, попробуй другую сеть: Wi-Fi вместо мобильной или наоборот'); };
+  if (!guestCode) joinTimer = setTimeout(late, 15000);
+  peer.once('open', async () => {
+    if (guestCode) { // ссылку могли открыть раньше, чем хозяин начал звонок: спокойно ждём его
+      const mine = peer; let told = false;
+      while (waiting && peer === mine && !(await AlekutakSignal.alive(hostId))) {
+        if (!told) { told = true; lobbyMsg('Ждём, когда начнут звонок. Не закрывай страницу, соединимся сами', true); }
+      }
+      if (!waiting || peer !== mine) return;
+      lobbyMsg('Соединяемся', true); joinTimer = setTimeout(late, 25000);
+    }
     const conn = peer.connect(hostId, { metadata: { name: myName }, reliable: true });
     conn.on('data', (d) => {
       if (d && d.type === 'full') return failJoin('В комнате уже четверо');
@@ -510,7 +551,7 @@ async function joinRoom() {
         const host = ensurePeer(hostId, String(d.hostName || 'Хозяин').slice(0, 20)); host.conn = conn;
         conn.send(stateMsg()); callPeer(host);
         for (const m of (d.members || []).slice(0, MAX_PLAYERS - 2)) {
-          const p = ensurePeer(m.id, String(m.name || 'Игрок').slice(0, 20)); if (!p) break;
+          const p = ensurePeer(m.id, String(m.name || 'Участник').slice(0, 20)); if (!p) break;
           const c = peer.connect(m.id, { metadata: { name: myName }, reliable: true });
           wireConn(c, () => { p.conn = c; c.send(stateMsg()); });
           callPeer(p);
@@ -524,10 +565,13 @@ async function joinRoom() {
   });
 }
 function failJoin(text) { cleanup(); lobbyMsg(text); }
+function guestDevice() { // встроенные браузеры мессенджеров часто не дают камеру и микрофон
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia && window.RTCPeerConnection);
+}
 function peerError(err) {
   const t = err && err.type;
   if (!inRoom) {
-    if (t === 'peer-unavailable') return failJoin('Комнаты с таким кодом сейчас нет. Попроси друга создать её');
+    if (t === 'peer-unavailable') return failJoin('По этому коду сейчас никого нет. Попроси друга открыть звонок');
     return failJoin('Сервер связи недоступен. Проверь интернет и попробуй ещё раз');
   }
   if (t === 'peer-unavailable') return;
@@ -535,7 +579,7 @@ function peerError(err) {
 }
 
 function enterRoom() {
-  clearTimeout(joinTimer);
+  clearTimeout(joinTimer); waiting = false; $('btnGuestStop').hidden = true;
   inRoom = true; busy(false); lobbyMsg('');
   $('lobby').hidden = true; $('room').hidden = false; $('barRoom').hidden = false;
   $('roomCode').textContent = roomCode; $('ovCode').textContent = roomCode;
@@ -551,12 +595,13 @@ function enterRoom() {
     $('timer').textContent = (h ? h + ':' : '') + mm + ':' + ss;
   }, 1000);
   sendPttConfig(); keepAwake();
-  if (!hasMic) toast('Микрофон не найден, команда тебя не услышит');
+  if (!hasMic) toast('Микрофон не найден, тебя не услышат');
   if ($('startCam').checked) camOn();
-  if (isHost) sysMsg('Комната открыта. Код для друзей: ' + roomCode);
+  if (isHost) { sysMsg('Звонок открыт. Ссылка: ' + inviteLink(roomCode)); copyLink(true); }
 }
 function cleanup() {
   clearTimeout(joinTimer); clearInterval(tickTimer); clearInterval(statTimer); clearInterval(clockTimer); clearInterval(blankTimer);
+  waiting = false; $('btnGuestStop').hidden = true;
   if (overlayOn) setOverlay(false);
   broadcast({ type: 'bye' });
   for (const id of [...peers.keys()]) removePeer(id, true);
@@ -648,10 +693,26 @@ paintMyCode(); paintSettings(); paintControls();
 
 $('btnCreate').onclick = () => createRoom(0);
 $('btnJoin').onclick = joinRoom;
+$('btnGuest').onclick = () => {
+  if (!guestDevice()) return lobbyMsg('Этот браузер не даёт камеру и микрофон. Открой ссылку в Chrome или Safari');
+  if (!$('nick').value.trim()) $('nick').value = 'Гость';
+  joinRoom();
+};
+$('btnGuestStop').onclick = () => { cleanup(); lobbyMsg(''); };
+function openByLink() { // страница открыта по ссылке-приглашению
+  const c = codeFrom(location.hash); if (!c || inRoom || waiting) return;
+  guestCode = c; document.body.classList.add('guest'); $('guestLead').hidden = false; $('btnGuest').hidden = false;
+  if (!guestDevice()) lobbyMsg('Этот браузер не даёт камеру и микрофон. Нажми на три точки и выбери «Открыть в браузере»');
+}
+if (!api) { openByLink(); window.addEventListener('hashchange', openByLink); }
+$('startCam').checked = store.get('startCam', '1') === '1';
+$('startCam').onchange = () => store.set('startCam', $('startCam').checked ? '1' : '0');
+const wakeAudio = () => { if (inRoom && actx && actx.state !== 'running') actx.resume().catch(() => {}); }; // iPhone глушит звук после входящего звонка
+document.addEventListener('visibilitychange', wakeAudio); document.addEventListener('pointerdown', wakeAudio);
 $('btnNewCode').onclick = () => { store.set('myRoom', genCode()); paintMyCode(); };
-$('nick').addEventListener('keydown', (e) => { if (e.key === 'Enter') ($('code').value.length === 6 ? joinRoom() : createRoom(0)); });
+$('nick').addEventListener('keydown', (e) => { if (e.key === 'Enter') { if (guestCode) $('btnGuest').click(); else if (codeFrom($('code').value)) joinRoom(); else createRoom(0); } });
 $('code').addEventListener('keydown', (e) => { if (e.key === 'Enter') joinRoom(); });
-$('code').addEventListener('input', () => { $('code').value = $('code').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); });
+$('code').addEventListener('input', () => { const c = codeFrom($('code').value); if (c) $('code').value = c; });
 
 $('ovMic').onclick = () => setMic(!(micOn && !deaf));
 $('btnMic').onclick = () => { if (!holdPtt()) setMic(!(micOn && !deaf)); };
@@ -679,9 +740,7 @@ $('ovBack').onclick = () => setOverlay(false);
 $('btnSettings').onclick = $('btnSettingsLobby').onclick = () => { refreshDevices(); paintSettings(); $('settings').hidden = false; };
 $('settingsClose').onclick = () => { $('settings').hidden = true; };
 $('btnLeave').onclick = cleanup;
-$('btnCode').onclick = async () => {
-  try { await navigator.clipboard.writeText(roomCode); toast('Код ' + roomCode + ' скопирован'); } catch (e) { toast('Код комнаты: ' + roomCode); }
-};
+$('btnCode').onclick = () => copyLink();
 $('chatForm').onsubmit = (e) => {
   e.preventDefault();
   const text = $('chatInput').value.trim(); if (!text) return;
@@ -704,7 +763,7 @@ $('ovOp').oninput = () => { cfg.ovOp = +$('ovOp').value; store.set('ovOp', cfg.o
 $('selMic').onchange = async () => { store.set('dev:mic', $('selMic').value); if (inRoom) { await openMic(); if (micRaw) micRaw.enabled = micOn; else setMic(false, true); } };
 $('selCam').onchange = async () => { store.set('dev:cam', $('selCam').value); if (inRoom && camTrack) { camTrack.onended = null; camTrack.stop(); camTrack = null; await camOn(); } };
 $('selOut').onchange = () => { store.set('dev:out', $('selOut').value); applyOutput(); };
-navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
+if (navigator.mediaDevices) navigator.mediaDevices.addEventListener('devicechange', refreshDevices);
 window.addEventListener('beforeunload', () => { broadcast({ type: 'bye' }); if (peer) peer.destroy(); });
 
 if (api) {
@@ -752,7 +811,7 @@ function iceProbe(server, relayOnly) { // собирает адреса чере
 }
 async function runDiag() {
   const list = $('diagList'); list.innerHTML = ''; $('diagCopy').disabled = true;
-  const report = ['ALEKUTAK, проверка связи, ' + new Date().toLocaleString('ru-RU'), navigator.userAgent];
+  const report = ['Famely Call, проверка связи, ' + new Date().toLocaleString('ru-RU'), navigator.userAgent];
   const row = (title) => { const li = document.createElement('li'); li.className = 'wait'; li.innerHTML = '<span></span><b></b>'; li.firstChild.textContent = title; list.appendChild(li); return li; };
   const set = (li, ok, text) => { li.className = ok ? 'ok' : 'bad'; li.lastChild.textContent = text; report.push((ok ? '[да]  ' : '[НЕТ] ') + li.firstChild.textContent + ': ' + text); };
 
@@ -769,7 +828,7 @@ async function runDiag() {
 
   $('diagCopy').disabled = false;
   $('diagCopy').onclick = async () => {
-    try { await navigator.clipboard.writeText(report.join('\n')); toast('Отчёт скопирован, отправь его Ваду'); }
+    try { await navigator.clipboard.writeText(report.join('\n')); toast('Отчёт скопирован, отправь его тому, кто тебе звонит'); }
     catch (e) { prompt('Скопируй отчёт', report.join(' | ')); }
   };
 }
@@ -777,28 +836,13 @@ $('btnDiag').onclick = () => { $('diag').hidden = false; runDiag(); };
 $('diagClose').onclick = () => { $('diag').hidden = true; };
 if (new URLSearchParams(location.search).has('diag')) { const sp0 = $('splash'); if (sp0) sp0.remove(); $('diag').hidden = false; runDiag(); }
 
-/* ---------------- заставка при запуске ---------------- */
+/* ---------------- заставка при запуске, без звука ---------------- */
 (function splash() {
   const sp = $('splash'); if (!sp) return;
-  let snd = null, done = false;
-  const end = (fast) => {
-    if (done) return; done = true;
-    if (snd && fast) { // пропуск по клику: звук быстро затихает
-      const v0 = snd.volume; let k = 0;
-      const t = setInterval(() => { k++; snd.volume = Math.max(0, v0 * (1 - k / 8)); if (k >= 8) { clearInterval(t); snd.pause(); } }, 25);
-    }
-    sp.remove();
-  };
-  if (matchMedia('(prefers-reduced-motion: reduce)').matches) return end();
-  // блик идёт только по форме знака
+  if (guestCode || matchMedia('(prefers-reduced-motion: reduce)').matches) return sp.remove(); // гостя не задерживаем
   const mask = 'url("data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">' + MARK_SHAPE + '</svg>') + '")';
   $('spSheen').style.webkitMaskImage = mask; $('spSheen').style.maskImage = mask;
-  const start = () => { if (done || sp.classList.contains('run')) return; sp.classList.add('run'); setTimeout(() => end(false), 4850); };
-  sp.onclick = () => end(true);
-  if (!cfg.cues) return start();
-  snd = new Audio('intro.wav'); snd.volume = 0.5; snd.preload = 'auto';
-  const go = () => { if (go.did) return; go.did = true; snd.play().then(() => setTimeout(start, 40)).catch(start); };
-  snd.addEventListener('canplaythrough', go, { once: true });
-  snd.addEventListener('error', start, { once: true });
-  setTimeout(go, 700); // если файл долго читается, не ждём
+  sp.classList.add('run');
+  for (const a of sp.getAnimations({ subtree: true })) { a.currentTime = 750; a.playbackRate = 1.35; }
+  sp.onclick = () => sp.remove(); setTimeout(() => sp.remove(), 3050);
 })();

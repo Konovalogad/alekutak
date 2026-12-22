@@ -26,7 +26,7 @@ jobs:
       - name: Собрать веб-часть в www
         run: |
           mkdir -p www
-          cp -r index.html app.js style.css signal.js peerjs.min.js intro.wav icon.png icon-192.png manifest.webmanifest fonts www/
+          cp -r index.html app.js style.css signal.js peerjs.min.js icon.png icon-192.png manifest.webmanifest fonts www/
 
       - name: Подготовить Android-проект
         run: |
@@ -40,13 +40,13 @@ jobs:
           ./gradlew assembleDebug --no-daemon --stacktrace
 
       - name: Переименовать APK
-        run: cp android/app/build/outputs/apk/debug/app-debug.apk Alekutak.apk
+        run: cp android/app/build/outputs/apk/debug/app-debug.apk FamelyCall.apk
 
       - name: Выложить в релизы
         uses: softprops/action-gh-release@v2
         with:
           tag_name: android-${{ github.run_number }}
-          name: ALEKUTAK для Android, сборка ${{ github.run_number }}
-          body: Скачайте Alekutak.apk на телефон и откройте его, чтобы установить.
-          files: Alekutak.apk
+          name: Famely Call для Android, сборка ${{ github.run_number }}
+          body: Скачайте FamelyCall.apk на телефон и откройте его, чтобы установить.
+          files: FamelyCall.apk
           make_latest: true

@@ -1,6 +1,6 @@
 {
   "appId": "am.vad.alekutak",
-  "appName": "ALEKUTAK",
+  "appName": "Famely Call",
   "webDir": "www",
   "android": {
     "allowMixedContent": false,

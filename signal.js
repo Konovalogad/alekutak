@@ -11,7 +11,7 @@
   const override = new URLSearchParams(location.search).get('mq'); // локальная проверка
   const BROKERS = override ? override.split(',') : DEFAULT_BROKERS;
   const enc = new TextEncoder(), dec = new TextDecoder();
-  let room = '';
+  let room = '', current = null; const pongs = new Map();
 
   const rand = (n) => [...crypto.getRandomValues(new Uint8Array(n))].map((x) => x.toString(16).padStart(2, '0')).join('');
   async function sha(text) { return new Uint8Array(await crypto.subtle.digest('SHA-256', enc.encode(text))); }
@@ -122,9 +122,11 @@
       seen.add(m._n); if (seen.size > 2000) seen.clear();
       heard.add(m.src);
       if (m.type === 'X-PING') return void publish({ type: 'X-PONG', dst: m.src });
-      if (m.type === 'X-PONG') return;
+      if (m.type === 'X-PONG') { const w = pongs.get(m.src); if (w) w(true); return; }
       delete m._n; deliver(m);
     }
+    self.ping = (dst) => publish({ type: 'X-PING', dst });
+    current = self;
     self.send = (data) => {
       if (closed || !opened) return;
       let m; try { m = JSON.parse(data); } catch (e) { return; }
@@ -155,6 +157,12 @@
     host: HOST,
     brokers: BROKERS,
     setRoom: (code) => { room = String(code); },
+    // отвечает ли сейчас этот участник
+    alive: (dst) => new Promise((resolve) => {
+      const done = (ok) => { clearTimeout(t); pongs.delete(dst); resolve(ok); };
+      const t = setTimeout(() => done(false), 3000);
+      pongs.set(dst, done); if (current) current.ping(dst);
+    }),
     // проверка одного брокера: подключиться и подписаться
     probe: (url) => new Promise((resolve) => {
       const t0 = Date.now(); let done = false;
