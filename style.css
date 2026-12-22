@@ -362,3 +362,24 @@ body.guest #btnCreate, body.guest .mycode, body.guest .or, body.guest .join { di
   body.guest .hero { flex-wrap: wrap; } .guest-lead { width: 100%; margin: 0; text-align: center; }
 }
 .switches .link { margin-left: 0; }
+
+/* ---------- собеседник крупно, себя в углу ---------- */
+#grid { position: relative; }
+#grid[data-n] .slot.empty { display: none; }
+#grid[data-n="2"] { grid-template: 1fr / 1fr; }
+#grid[data-n="3"] { grid-template: 1fr / 1fr 1fr; }
+#grid[data-n="4"] { grid-template: 1fr / 1fr 1fr 1fr; }
+.slot:not(.me) video { object-fit: cover; }
+.slot.whole video, .slot.uncrop video { object-fit: contain; }
+#grid:not([data-n="1"]) .slot.me { position: absolute; right: 28px; bottom: 76px; z-index: 5; width: clamp(150px, 19%, 260px); aspect-ratio: 16/10; border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, .55); }
+#grid:not([data-n="1"]) .slot.me video { object-fit: cover; }
+#grid:not([data-n="1"]) .slot.me .ava { width: 54px; font-size: 26px; }
+#grid:not([data-n="1"]) .slot.me .hud { left: 5px; top: 5px; padding: 3px 7px; font-size: 12px; }
+#grid:not([data-n="1"]) .slot.me .num, #grid:not([data-n="1"]) .slot.me .nm, #grid:not([data-n="1"]) .slot.me .eq { display: none; }
+#grid:not([data-n="1"]) .slot.me .you { display: inline; color: var(--text); }
+@media (max-width: 760px) {
+  #grid[data-n="2"] { grid-template: 1fr / 1fr; }
+  #grid[data-n="3"] { grid-template: 1fr 1fr / 1fr; }
+  #grid[data-n="4"] { grid-template: 1fr 1fr 1fr / 1fr; }
+  #grid:not([data-n="1"]) .slot.me { right: 16px; bottom: 60px; width: 27%; aspect-ratio: 3/4; }
+}

@@ -321,6 +321,7 @@ function buildSlots() {
     const s = { i, color: c, el, video: q('video'), ava: q('.ava'), nm: q('.nm'), you: q('.you'), ping: q('.ping'), vol: q('.vol'), rng: q('.vol input'), val: q('.vol .val'), mute: q('.vol button'), owner: null, peer: null, row: null };
     s.rng.oninput = () => { const p = s.peer; if (!p) return; p.vol = +s.rng.value; p.muted = false; store.set('vol:' + p.name, p.vol); applyVolume(p); };
     s.rng.ondblclick = () => { s.rng.value = 100; s.rng.oninput(); };
+    s.video.ondblclick = () => el.classList.toggle('uncrop'); // двойной щелчок: показать кадр целиком
     s.mute.onclick = () => { const p = s.peer; if (!p) return; p.muted = !p.muted; applyVolume(p); };
     return s;
   });
@@ -328,7 +329,7 @@ function buildSlots() {
 function claimSlot(owner, name, peerObj) {
   const s = slots.find((x) => !x.owner); if (!s) return null;
   s.owner = owner; s.peer = peerObj || null;
-  s.el.className = 'slot novideo';
+  s.el.className = 'slot novideo' + (owner === 'me' ? ' me' : '');
   s.nm.textContent = name; s.ava.textContent = name.trim().charAt(0).toUpperCase() || '?';
   s.you.textContent = owner === 'me' ? 'это ты' : '';
   s.vol.hidden = !peerObj; s.ping.textContent = ''; s.ping.className = 'ping';
@@ -353,6 +354,7 @@ function applyVolume(p) {
 function applyPeerState(p) {
   for (const el of [p.slot.el, p.slot.row]) { if (el) { el.classList.toggle('micoff', !p.state.mic); el.classList.toggle('deaf', !!p.state.deaf); } }
   p.slot.el.classList.toggle('novideo', !p.state.video);
+  p.slot.el.classList.toggle('whole', !!p.state.screen); // чужой экран показываем целиком, без обрезки
 }
 function ensurePeer(id, name) {
   let p = peers.get(id);
@@ -413,12 +415,12 @@ async function pollStats() {
 }
 
 /* ---------------- сеть ---------------- */
-function stateMsg() { return { type: 'state', mic: micOn && !deaf, deaf, video: videoKind !== 'none' }; }
+function stateMsg() { return { type: 'state', mic: micOn && !deaf, deaf, video: videoKind !== 'none', screen: videoKind === 'screen' }; }
 function broadcast(msg) { for (const p of peers.values()) if (p.conn && p.conn.open) { try { p.conn.send(msg); } catch (e) { /* ignore */ } } }
 function onData(id, d) {
   if (!d || typeof d !== 'object') return;
   const p = peers.get(id);
-  if (d.type === 'state' && p) { p.state = { mic: !!d.mic, video: !!d.video, deaf: !!d.deaf }; applyPeerState(p); }
+  if (d.type === 'state' && p) { p.state = { mic: !!d.mic, video: !!d.video, deaf: !!d.deaf, screen: !!d.screen }; applyPeerState(p); }
   else if (d.type === 'chat' && p && typeof d.text === 'string') chatAdd(p.name, d.text.slice(0, 500), p.slot.color);
   else if (d.type === 'bye') removePeer(id);
 }
@@ -491,8 +493,7 @@ async function prepareMedia() {
 }
 function readNick() {
   const n = $('nick').value.trim().slice(0, 20);
-  if (!n) { lobbyMsg('Сначала напиши своё имя'); $('nick').focus(); return null; }
-  store.set('nick', n); return n;
+  store.set('nick', n); return n || 'Гость'; // имя по желанию
 }
 
 async function createRoom(attempt) {
@@ -695,7 +696,6 @@ $('btnCreate').onclick = () => createRoom(0);
 $('btnJoin').onclick = joinRoom;
 $('btnGuest').onclick = () => {
   if (!guestDevice()) return lobbyMsg('Этот браузер не даёт камеру и микрофон. Открой ссылку в Chrome или Safari');
-  if (!$('nick').value.trim()) $('nick').value = 'Гость';
   joinRoom();
 };
 $('btnGuestStop').onclick = () => { cleanup(); lobbyMsg(''); };
